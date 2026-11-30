@@ -209,7 +209,7 @@ alter table bills add column if not exists source   text;
 - Matching normalizes identifier quirks (e.g. `HR 1234` ↔ `HR0001234`), builds a `number_state_date` key, aligns dates within ±3 days, and compares title/summary with difflib.
 - `reconciliation.mark_as_model_bill()` tags model legislation (`source="model"`).
 
-`parse_openstates_bill` accepts OpenStates bill dicts from any source (bulk download or API); a live OpenStates fetch client is not yet wired.
+Staged, not wired into ingestion yet: there's no live OpenStates fetch client, and nothing in `cli.py`/`ingestion.py` calls `reconcile_bills`/`parse_openstates_bill`. PR #6 (bill-similarity) is the likely next consumer.
 
 ## Full Text Extraction
 
@@ -222,6 +222,8 @@ With `--full-text`, ingestion also pulls each bill's actual document text:
 Supported MIME types: HTML (with per-state strikethrough normalization), PDF (converted to markdown via `pymupdf4llm`, falling back to the `PyMuPDF` text layer), WordPerfect / legacy `.doc` / RTF (via pandoc). Extraction dependencies (`beautifulsoup4`, `markdownify`, `pymupdf4llm`, `PyMuPDF`, `pypandoc`) live in `services/ingestion/requirements.txt`, not the repo-root one, and are all optional at runtime: a missing dependency degrades that MIME type to a deterministic `[...]` marker rather than failing ingestion. A single undecodable document yields `full_text = None`; it never aborts the run.
 
 Because it adds one API call per bill, `--full-text` is off by default to stay within LegiScan quota; enable it when you need the text (e.g. for downstream clause analysis).
+
+`section_segmentation.segment_sections` can split that text into sections but isn't called from this pipeline yet — `Bill` has no field to store the result.
 
 ## Credit
 

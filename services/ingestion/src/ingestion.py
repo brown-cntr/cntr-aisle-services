@@ -268,6 +268,66 @@ class IngestionService:
         logger.info(f"Backfill complete: {updated} bill(s) updated")
         return updated
 
+    def backfill_full_text(self, dry_run: bool = False, limit: Optional[int] = None) -> int:
+        """
+        One-time backfill: populate full_text for existing bills that are
+        missing it.
+
+        Args:
+            dry_run: If True, log what would be backfilled but write nothing.
+            limit: If set, backfill at most this many bills (useful for testing).
+
+        Returns:
+            Number of bills updated (or would be updated in dry run)
+        """
+        if dry_run:
+            logger.info("DRY RUN: No database writes will be performed")
+        logger.info("Starting full-text backfill...")
+
+        legiscan_ids = self.bills_repository.get_legiscan_ids_missing_full_text()
+        if not legiscan_ids:
+            logger.info("All bills already have full_text — nothing to backfill")
+            return 0
+
+        if limit is not None:
+            legiscan_ids = legiscan_ids[:limit]
+
+        logger.info(f"Backfilling full_text for {len(legiscan_ids)} bill(s)...")
+
+        updated = 0
+        for bill_id in legiscan_ids:
+            try:
+                bill_data = self.legiscan_client.get_bill(bill_id)
+                if not bill_data:
+                    logger.warning(f"No data for bill {bill_id}, skipping")
+                    continue
+
+                full_text = self.legiscan_client.fetch_bill_full_text(bill_data)
+                if not full_text:
+                    logger.debug(f"No usable text for bill {bill_id}, skipping")
+                    continue
+
+                if dry_run:
+                    logger.info(
+                        f"  Would backfill full_text for legiscan_id={bill_id} "
+                        f"({len(full_text)} chars)"
+                    )
+                else:
+                    self.bills_repository.update_bill_full_text_by_legiscan_id(
+                        bill_id, full_text
+                    )
+                updated += 1
+            except LegiScanRateLimitError:
+                raise
+            except Exception as e:
+                logger.error(
+                    f"Error backfilling full_text for bill {bill_id}: {e}", exc_info=True
+                )
+                continue
+
+        logger.info(f"Full-text backfill complete: {updated} bill(s) updated")
+        return updated
+
     def sync_bills(self, dry_run: bool = False) -> int:
         """
         Sync existing bills using getMasterListRaw change_hash comparison.

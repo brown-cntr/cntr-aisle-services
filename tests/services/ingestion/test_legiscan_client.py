@@ -160,6 +160,21 @@ class TestLegiScanClient:
         assert len(bills) == 2
         assert mock_get_bill.call_count == 2
 
+    @patch.object(LegiScanClient, "fetch_bill_full_text")
+    @patch.object(LegiScanClient, "get_bill")
+    def test_get_bills_from_search_results_keeps_metadata_on_text_fetch_error(
+        self, mock_get_bill, mock_fetch_text, client, sample_bill_data
+    ):
+        """A network/API error fetching full text must not drop the bill's metadata."""
+        mock_get_bill.return_value = sample_bill_data
+        mock_fetch_text.side_effect = Exception("HTTP Error 500: Internal Server Error")
+
+        results = [{"bill_id": 123456, "relevance": 90}]
+        bills = client.get_bills_from_search_results(results, include_text=True)
+
+        assert len(bills) == 1
+        assert bills[0].full_text is None
+
     def test_ai_search_query_defined(self, client):
         assert client.AI_SEARCH_QUERY
         assert "artificial NEAR intelligence" in client.AI_SEARCH_QUERY

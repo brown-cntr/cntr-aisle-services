@@ -1,4 +1,6 @@
 """Unit tests for the shared, format-aware document cleaning pass."""
+from unittest.mock import patch
+
 from services.ingestion.src import document_cleaning as dc
 
 
@@ -147,3 +149,46 @@ class TestCleanDocument:
 
     def test_empty_passthrough(self):
         assert dc.clean_document("", mime_id=2) == ""
+
+    def test_guard_checks_cumulative_loss_against_true_original(self):
+        """Each guarded step must be measured against the pristine input, not
+        the previous step's output, or compounding loss across steps can
+        exceed the advertised 40% ceiling while every individual call passes.
+        """
+        raw = "x" * 100
+        step1_result = "x" * 66  # 34% lost vs raw -> an individual pass
+        step2_result = "x" * 44  # 56% lost vs raw, but only 33% lost vs step1_result
+
+        # Fixed behavior: both steps guarded against the same pristine `raw`.
+        after_step1 = dc._guard(raw, step1_result)
+        after_step2 = dc._guard(raw, step2_result)
+        assert after_step1 == step1_result  # 34% loss is within the ceiling
+        assert after_step2 == raw  # 56% cumulative loss is rejected
+
+        # The bug this replaces: guarding sequentially against the previous
+        # step's output instead of the original would have let this through,
+        # since 33% < 40% looks safe in isolation.
+        buggy_after_step2 = dc._guard(step1_result, step2_result)
+        assert buggy_after_step2 == step2_result
+
+    @patch.object(dc, "strip_line_number_gutters")
+    @patch.object(dc, "strip_inline_gutters")
+    @patch.object(dc, "strip_page_markers")
+    @patch.object(dc, "remove_repeated_furniture")
+    def test_clean_document_guards_every_step_against_the_original(
+        self, mock_furniture, mock_markers, mock_inline, mock_leading
+    ):
+        """clean_document must thread the pristine input into every _guard
+        call, not the running, already-cleaned value."""
+        raw = "x" * 100
+        mock_leading.return_value = "x" * 66  # -34% vs raw, passes alone
+        mock_inline.return_value = "x" * 44  # -56% vs raw cumulatively
+        mock_markers.side_effect = lambda t: t  # unguarded pass-through
+        mock_furniture.side_effect = lambda t: t
+
+        out = dc.clean_document(raw, mime_id=2)
+
+        # If guarded against raw (fixed): the second step's cumulative loss
+        # is rejected and the pipeline falls back to `raw` before furniture
+        # removal/dehyphenation run on it.
+        assert out == raw

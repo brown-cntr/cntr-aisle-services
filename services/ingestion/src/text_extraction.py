@@ -46,16 +46,6 @@ except ImportError:
     pypandoc = None  # type: ignore
 
 
-SUPPORTED_MIME_LABELS = {
-    1: "HTML",
-    2: "PDF",
-    3: "WordPerfect",
-    4: "MS Word",
-    5: "RTF",
-    6: "DOCX",
-}
-
-
 def _html_to_text(html: str) -> str:
     """Convert HTML to text, preferring markdownify and falling back to bs4."""
     if _markdownify is not None:

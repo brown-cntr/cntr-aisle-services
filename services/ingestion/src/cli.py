@@ -198,6 +198,12 @@ def main():
         default=False,
         help="One-time backfill: populate change_hash and legiscan_session_id for existing bills",
     )
+    parser.add_argument(
+        "--backfill-text",
+        action="store_true",
+        default=False,
+        help="One-time backfill: populate full_text for existing bills that are missing it",
+    )
 
     single_group = parser.add_mutually_exclusive_group()
     single_group.add_argument(
@@ -279,6 +285,13 @@ def main():
         if args.backfill:
             service = IngestionService()
             count = service.backfill_session_data(dry_run=args.dry_run)
+            print(count)
+            sys.exit(0)
+
+        # Backfill-text path: populate full_text on existing bills missing it
+        if args.backfill_text:
+            service = IngestionService()
+            count = service.backfill_full_text(dry_run=args.dry_run, limit=args.limit)
             print(count)
             sys.exit(0)
 

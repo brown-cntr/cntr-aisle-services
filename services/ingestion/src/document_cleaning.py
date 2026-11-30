@@ -12,8 +12,21 @@ import re
 from collections import Counter
 from typing import Callable, Dict, List, Optional
 
-# PDF and legacy office formats carry layout furniture; HTML (1) / XML do not.
-_LAYOUT_FURNITURE_MIME_IDS = frozenset({2, 3, 4, 5})
+# LegiScan mime_id -> format label
+SUPPORTED_MIME_LABELS = {
+    1: "HTML",
+    2: "PDF",
+    3: "WordPerfect",
+    4: "MS Word",
+    5: "RTF",
+    6: "DOCX",
+}
+
+_HTML_MIME_ID = 1
+
+# Every supported format except HTML carries layout furniture (PDF and legacy
+# office formats); HTML/XML is cleaned via text_normalization instead.
+_LAYOUT_FURNITURE_MIME_IDS = frozenset(SUPPORTED_MIME_LABELS) - {_HTML_MIME_ID}
 
 # A line that is only a (optionally dash/asterisk-wrapped) page number.
 _PAGE_NUMBER_LINE = re.compile(r"^[\s*_-]*\d{1,4}[\s*_-]*$")
@@ -208,10 +221,11 @@ def clean_document(text: str, mime_id: int, state: Optional[str] = None) -> str:
     if not text:
         return text
     if mime_id in _LAYOUT_FURNITURE_MIME_IDS:
-        text = _guard(text, strip_line_number_gutters(text))
-        text = _guard(text, strip_inline_gutters(text))
+        raw_text = text
+        text = _guard(raw_text, strip_line_number_gutters(text))
+        text = _guard(raw_text, strip_inline_gutters(text))
         text = strip_page_markers(text)  # pattern-verified -> unguarded
-        text = _guard(text, remove_repeated_furniture(text))
+        text = _guard(raw_text, remove_repeated_furniture(text))
     text = rejoin_split_ordinals(text)
     text = _apply_state_cleaners(text, state)
     return dehyphenate(text)

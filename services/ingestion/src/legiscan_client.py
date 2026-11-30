@@ -309,12 +309,18 @@ class LegiScanClient:
                 
                 # Parse into Bill model
                 bill = parse_bill_data(bill_data)
-
-                # Optionally fetch + attach the latest full text (extra API call)
-                if include_text:
-                    bill.full_text = self.fetch_bill_full_text(bill_data)
-
                 bills.append(bill)
+
+                # Optionally fetch + attach the latest full text (extra API call).
+                if include_text:
+                    try:
+                        bill.full_text = self.fetch_bill_full_text(bill_data)
+                    except LegiScanRateLimitError:
+                        raise
+                    except Exception as e:
+                        logger.warning(
+                            f"Could not fetch full text for bill {bill_id}: {e}; keeping metadata only"
+                        )
 
             except LegiScanRateLimitError as e:
                 e.partial_bills = bills
