@@ -166,9 +166,16 @@ class BillsRepository:
 
     @staticmethod
     def _bill_to_row(bill: Bill) -> dict:
-        """Build a database row dict from a Bill model (exclude id, timestamps, full_text)."""
+        """Build a database row dict from a Bill model (exclude id and timestamps).
+
+        ``exclude_none=True`` drops unset optional fields, so ``full_text`` and
+        ``source`` only appear in the row when populated: default LegiScan-only
+        ingestion (no ``--full-text``) writes neither and is unaffected. When they
+        are set, the ``bills`` table must have matching ``full_text`` (text) and
+        ``source`` (text) columns.
+        """
         row = bill.model_dump(
-            exclude={"id", "created_at", "updated_at", "full_text"},
+            exclude={"id", "created_at", "updated_at"},
             exclude_none=True,
         )
         if not row.get("url") and bill.legiscan_url:
@@ -210,6 +217,55 @@ class BillsRepository:
         except Exception as e:
             logger.warning(f"Error fetching bills missing session ID: {e}")
             return []
+
+    def get_legiscan_ids_missing_full_text(self) -> List[int]:
+        """Return legiscan_ids of bills that are missing full_text.
+
+        Uses cursor-based pagination on legiscan_id to reliably fetch all rows
+        regardless of server-side max_rows limits.
+        """
+        ids: List[int] = []
+        cursor = 0
+        page_size = 1000
+        try:
+            while True:
+                result = (
+                    self.supabase.table("bills")
+                    .select("legiscan_id")
+                    .is_("full_text", "null")
+                    .not_.is_("legiscan_id", "null")
+                    .gt("legiscan_id", cursor)
+                    .order("legiscan_id")
+                    .limit(page_size)
+                    .execute()
+                )
+                page = result.data or []
+                for row in page:
+                    if row.get("legiscan_id") is not None:
+                        ids.append(int(row["legiscan_id"]))
+                if len(page) < page_size:
+                    break
+                cursor = ids[-1]
+            logger.info(f"Found {len(ids)} bills missing full_text")
+            return ids
+        except Exception as e:
+            logger.warning(f"Error fetching bills missing full_text: {e}")
+            return []
+
+    def update_bill_full_text_by_legiscan_id(self, legiscan_id: int, full_text: str) -> bool:
+        """Set only full_text on a bill row matched by legiscan_id."""
+        try:
+            self.supabase.table("bills").update(
+                {"full_text": full_text, "updated_at": datetime.now().isoformat()}
+            ).eq("legiscan_id", legiscan_id).execute()
+            logger.debug(f"Updated full_text for bill legiscan_id={legiscan_id}")
+            return True
+        except Exception as e:
+            logger.error(
+                f"Error updating full_text for bill legiscan_id={legiscan_id}: {e}",
+                exc_info=True,
+            )
+            return False
 
     def get_distinct_session_ids(self) -> List[int]:
         """Return distinct legiscan_session_ids present in the bills table."""

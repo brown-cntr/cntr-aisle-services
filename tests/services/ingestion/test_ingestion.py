@@ -203,3 +203,72 @@ class TestFailFastBeforeLegiScan:
         with pytest.raises(DatabaseReadError):
             svc.sync_bills()
         legiscan.get_master_list_raw.assert_not_called()
+
+
+class TestBackfillFullText:
+    """backfill_full_text must only ever write the full_text column."""
+
+    def _service(self, legiscan, missing_ids):
+        repo = Mock()
+        repo.get_legiscan_ids_missing_full_text.return_value = missing_ids
+        return IngestionService(legiscan_client=legiscan, bills_repository=repo), repo
+
+    def test_backfills_only_bills_missing_full_text(self):
+        legiscan = Mock()
+        legiscan.get_bill.return_value = {"bill_id": 111, "texts": [{"doc_id": 1}]}
+        legiscan.fetch_bill_full_text.return_value = "the bill text"
+        svc, repo = self._service(legiscan, [111, 222])
+
+        count = svc.backfill_full_text()
+
+        assert count == 2
+        assert repo.update_bill_full_text_by_legiscan_id.call_count == 2
+        repo.update_bill_full_text_by_legiscan_id.assert_any_call(111, "the bill text")
+
+    def test_dry_run_does_not_write(self):
+        legiscan = Mock()
+        legiscan.get_bill.return_value = {"bill_id": 111, "texts": [{"doc_id": 1}]}
+        legiscan.fetch_bill_full_text.return_value = "the bill text"
+        svc, repo = self._service(legiscan, [111])
+
+        count = svc.backfill_full_text(dry_run=True)
+
+        assert count == 1
+        repo.update_bill_full_text_by_legiscan_id.assert_not_called()
+
+    def test_limit_caps_how_many_are_processed(self):
+        legiscan = Mock()
+        legiscan.get_bill.return_value = {"bill_id": 111, "texts": [{"doc_id": 1}]}
+        legiscan.fetch_bill_full_text.return_value = "text"
+        svc, _ = self._service(legiscan, [111, 222, 333])
+
+        svc.backfill_full_text(limit=1)
+
+        assert legiscan.get_bill.call_count == 1
+
+    def test_skips_bill_with_no_usable_text(self):
+        legiscan = Mock()
+        legiscan.get_bill.return_value = {"bill_id": 111, "texts": []}
+        legiscan.fetch_bill_full_text.return_value = None
+        svc, repo = self._service(legiscan, [111])
+
+        assert svc.backfill_full_text() == 0
+        repo.update_bill_full_text_by_legiscan_id.assert_not_called()
+
+    def test_rate_limit_error_propagates(self):
+        legiscan = Mock()
+        legiscan.get_bill.side_effect = LegiScanRateLimitError("quota exceeded")
+        svc, repo = self._service(legiscan, [111, 222])
+
+        with pytest.raises(LegiScanRateLimitError):
+            svc.backfill_full_text()
+        repo.update_bill_full_text_by_legiscan_id.assert_not_called()
+
+    def test_other_errors_are_skipped(self):
+        legiscan = Mock()
+        legiscan.get_bill.side_effect = [Exception("boom"), {"bill_id": 222, "texts": [{"doc_id": 1}]}]
+        legiscan.fetch_bill_full_text.return_value = "text"
+        svc, repo = self._service(legiscan, [111, 222])
+
+        assert svc.backfill_full_text() == 1
+        repo.update_bill_full_text_by_legiscan_id.assert_called_once_with(222, "text")

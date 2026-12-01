@@ -122,6 +122,21 @@ class TestBillsRepository:
         result = repository.get_last_run_timestamp()
         assert result is None
 
+    def test_update_bill_full_text_by_legiscan_id(self, repository, mock_supabase):
+        result = repository.update_bill_full_text_by_legiscan_id(123456, "the bill text")
+        assert result is True
+        mock_supabase.update.assert_called_once()
+        (update_arg,), _ = mock_supabase.update.call_args
+        assert update_arg["full_text"] == "the bill text"
+        assert "bill_status" not in update_arg
+        assert "change_hash" not in update_arg
+        mock_supabase.eq.assert_called_with("legiscan_id", 123456)
+
+    def test_update_bill_full_text_by_legiscan_id_handles_errors(self, repository, mock_supabase):
+        mock_supabase.execute.side_effect = Exception("boom")
+        result = repository.update_bill_full_text_by_legiscan_id(123456, "text")
+        assert result is False
+
 
 class TestBillsRepositoryReadErrors:
     """Read failures must raise, not look like an empty table"""
